@@ -1,8 +1,7 @@
 # Real-Time Collaborative Project Management Tool
 **Real-Time Collaborative Project Management Tool** · Category: Full Stack
 
-This project is for a specific company/client, and the source code is not published.
-Private client work — the source code is not public.
+> The source code is not published in this repository.
 
 ## Project Overview
 Kanban board with WebSocket-based collaboration and offline support.
