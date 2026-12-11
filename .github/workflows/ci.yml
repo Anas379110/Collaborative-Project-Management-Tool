@@ -34,6 +34,22 @@ jobs:
             sleep 1
           done
           node test/live-integration.mjs
+      - name: Explicit single-instance transport without Redis
+        env:
+          NODE_ENV: development
+          MONGO_URL: mongodb://127.0.0.1:5261
+          MONGO_DB: fieldboard_single_ci
+          PUBLIC_ORIGIN: http://127.0.0.1:5243
+          REALTIME_TRANSPORT: single-instance
+          PORT: 5243
+        run: |
+          npm start > /tmp/fieldboard-single.log 2>&1 & app=$!
+          trap 'kill "$app" || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fs http://127.0.0.1:5243/health; then break; fi
+            sleep 1
+          done
+          node test/single-integration.mjs
       - run: docker build --tag fieldboard-ci .
   infrastructure:
     runs-on: ubuntu-latest

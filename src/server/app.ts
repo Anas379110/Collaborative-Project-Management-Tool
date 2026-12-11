@@ -14,29 +14,35 @@ import { MongoBoardStore, type StoredBoard } from './mongo-store.ts';
 
 const required = (key: string) => { const s = process.env[key]; if (!s) throw new Error(`Missing ${key}`); return s; };
 const env = process.env.NODE_ENV ?? 'development';
-const origin = new URL(required('PUBLIC_ORIGIN')).origin;
+const originUrl = new URL(required('PUBLIC_ORIGIN'));
+if (!['http:', 'https:'].includes(originUrl.protocol) || originUrl.username || originUrl.password) throw new Error('Invalid public origin');
+const origin = originUrl.origin;
+const socketOrigin = `${originUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${originUrl.host}`;
 if (env === 'production' && !origin.startsWith('https://')) throw new Error('Production origin must be HTTPS');
 const dbClient = new MongoClient(required('MONGO_URL'), { serverSelectionTimeoutMS: 3500 });
 const db = dbClient.db(required('MONGO_DB'));
-const redis = createClient({ url: required('REDIS_URL') });
-const sub = redis.duplicate();
-for (const c of [redis, sub]) c.on('error', () => console.error('Redis connection error'));
+const transport = process.env.REALTIME_TRANSPORT ?? 'redis';
+if (!['redis', 'single-instance'].includes(transport)) throw new Error('Invalid realtime transport');
+const redis = transport === 'redis' ? createClient({ url: required('REDIS_URL') }) : null;
+const sub = redis?.duplicate();
+for (const c of [redis, sub]) c?.on('error', () => console.error('Redis connection error'));
 await dbClient.connect();
-await Promise.all([redis.connect(), sub.connect()]);
+if (redis && sub) await Promise.all([redis.connect(), sub.connect()]);
 
 type User = { _id: string; handle: string; salt: string; verifier: string };
 type Session = { _id: string; userId: string; expiresAt: Date };
 const users = db.collection<User>('users');
 const sessions = db.collection<Session>('sessions');
 const boards = db.collection<StoredBoard>('boards');
+const limits = db.collection<{_id:string; count:number; expiresAt:Date}>('rate_windows');
 const store = new MongoBoardStore(boards);
 await Promise.all([users.createIndex({ handle: 1 }, { unique: true }),
-  sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }), boards.createIndex({ 'members.actorId': 1 })]);
+  sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }), boards.createIndex({ 'members.actorId': 1 }), limits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })]);
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? '0'));
 app.use((_req, res, next) => {
-  res.set({ 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' });
+  res.set({ 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ${socketOrigin}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' });
   next();
 });
 app.use('/api', (req, res, next) => {
@@ -48,7 +54,7 @@ app.use(express.json({ limit: '16kb' }));
 const server = createServer(app);
 const io = new Server(server, { transports: ['websocket'], maxHttpBufferSize: 8192,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
-  adapter: createAdapter(redis, sub, { key: `collab:${required('MONGO_DB')}` }) });
+  ...(redis && sub ? { adapter: createAdapter(redis, sub, { key: `collab:${required('MONGO_DB')}` }) } : {}) });
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const scryptAsync = promisify(scrypt);
 const derive = async (password: string, salt: string) => (await scryptAsync(password, salt, 64)) as Buffer;
@@ -72,11 +78,20 @@ const sessionOf = (req: Request) => checkSession(req.headers.cookie);
 const room = (boardId: string) => `board:${boardId}`;
 const rateScript = "local n=redis.call('INCR', KEYS[1]); if n==1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n";
 async function rate(key: string, cap: number, window: number) {
-  return Number(await redis.eval(rateScript, { keys: [`collab:${required('MONGO_DB')}:rate:${hash(key)}`], arguments: [String(window)] })) <= cap;
+  if (redis) return Number(await redis.eval(rateScript, { keys: [`collab:${required('MONGO_DB')}:rate:${hash(key)}`], arguments: [String(window)] })) <= cap;
+  // Keep throttling persistent in single-instance mode without making it part of UI state.
+  const bucket = Math.floor(Date.now() / (window * 1000));
+  const query = { _id: `${hash(key)}:${bucket}` };
+  const update = { $inc: {count:1}, $setOnInsert: {expiresAt:new Date((bucket+2)*window*1000)} };
+  try { return (await limits.findOneAndUpdate(query, update, {upsert:true,returnDocument:'after'}))!.count <= cap; }
+  catch(e) {
+    if (typeof e !== 'object' || e === null || !('code' in e) || e.code !== 11000) throw e;
+    return (await limits.findOneAndUpdate(query, update, {returnDocument:'after'}))!.count <= cap;
+  }
 }
 function boardIdOf(req: Request) { return id.safeParse(req.params.boardId); }
 app.get('/health', async (_req, res) => {
-  try { await Promise.all([db.command({ ping: 1 }), redis.ping()]); res.json({ status: 'ok' }); }
+  try { await Promise.all([db.command({ ping: 1 }), redis?.ping()]); res.json({ status: 'ok', realtime: transport }); }
   catch { res.status(503).json({ status: 'unavailable' }); }
 });
 app.post('/api/session/:action', async (req, res) => {
