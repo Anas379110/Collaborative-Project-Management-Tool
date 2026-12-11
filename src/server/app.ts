@@ -19,7 +19,15 @@ if (!['http:', 'https:'].includes(originUrl.protocol) || originUrl.username || o
 const origin = originUrl.origin;
 const socketOrigin = `${originUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${originUrl.host}`;
 if (env === 'production' && !origin.startsWith('https://')) throw new Error('Production origin must be HTTPS');
-const dbClient = new MongoClient(required('MONGO_URL'), { serverSelectionTimeoutMS: 3500 });
+function mongoUrl() {
+  if (process.env.MONGO_URL) return process.env.MONGO_URL;
+  const host = required('MONGO_HOST');
+  if (!/^[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?\.mongodb\.net$/i.test(host)) throw new Error('Expected an Atlas SRV hostname');
+  const user = encodeURIComponent(required('MONGO_USER'));
+  const password = encodeURIComponent(required('MONGO_PASSWORD'));
+  return `mongodb+srv://${user}:${password}@${host}/?retryWrites=true&w=majority`;
+}
+const dbClient = new MongoClient(mongoUrl(), { serverSelectionTimeoutMS: 3500, maxPoolSize: 12 });
 const db = dbClient.db(required('MONGO_DB'));
 const transport = process.env.REALTIME_TRANSPORT ?? 'redis';
 if (!['redis', 'single-instance'].includes(transport)) throw new Error('Invalid realtime transport');
