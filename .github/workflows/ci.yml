@@ -1,0 +1,45 @@
+name: ci
+on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7.0
+        ports: ['5261:27017']
+      redis:
+        image: redis:7.4-alpine
+        ports: ['5262:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm test && npm run build
+      - name: Two independent instances with Mongo and Redis
+        env:
+          NODE_ENV: development
+          MONGO_URL: mongodb://127.0.0.1:5261
+          MONGO_DB: fieldboard_ci
+          REDIS_URL: redis://127.0.0.1:5262
+          PUBLIC_ORIGIN: http://127.0.0.1:5241
+        run: |
+          PORT=5241 npm start > /tmp/fieldboard-first.log 2>&1 & first=$!
+          PORT=5242 npm start > /tmp/fieldboard-second.log 2>&1 & second=$!
+          trap 'kill "$first" "$second" || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fs http://127.0.0.1:5241/health && curl -fs http://127.0.0.1:5242/health; then break; fi
+            sleep 1
+          done
+          node test/live-integration.mjs
+      - run: docker build --tag fieldboard-ci .
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with: {tofu_version: "1.13.11"}
+      - working-directory: infra/aws
+        run: tofu fmt -check && tofu init -backend=false -lockfile=readonly && tofu validate

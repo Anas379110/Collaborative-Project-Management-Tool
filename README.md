@@ -18,3 +18,11 @@ Full Stack Developer: frontend, backend services, databases, and deployment.
 React, TypeScript, Node.js, Socket.io, MongoDB, Redis Pub/Sub, Docker, AWS
 
 Details in [TECHSTACK.md](./TECHSTACK.md).
+
+## Current implementation
+
+The working application is built from this repository. The note at the top describes the earlier documentation-only state; retained here as project history. The Kanban workspace uses React and TypeScript, Node.js, Socket.IO with the Redis adapter, and MongoDB for durable state. MongoDB matches the portfolio's technology list. It does not use the relational store described in the earlier generic architecture note. Redis notifications are not durable; reconnecting clients fetch the current board from MongoDB. A service worker caches only the shell and generated assets. IndexedDB stores the current browser's offline workspace and unsent edits. Recent operation IDs are tracked per board and actor; after the 200-receipt window, revision checks remain the guard against replaying stale edits.
+
+Start a local isolated stack with `docker compose up --build` and open `http://localhost:8080`. Tests run with `npm test`, type checking with `npm run typecheck`, and the production client build with `npm run build`. The two-process integration harness is exercised in CI with isolated MongoDB and Redis services. For server configuration see the deployment section in [scope and acceptance](docs/SCOPE-AND-ACCEPTANCE.md). Do not place credentials in the repository.
+
+[AWS infrastructure configuration](infra/aws/) describes EC2 Auto Scaling, an HTTPS load balancer and CloudFront. It is validated as code, not deployed to AWS. The public hosting result will be documented only after a working deployment is verified.

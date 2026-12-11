@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+dnf install -y docker jq
+systemctl enable --now docker
+secret_file=$(mktemp)
+trap 'rm -f "$secret_file"' EXIT
+aws secretsmanager get-secret-value --region '${region}' --secret-id '${secret_id}' --query SecretString --output text > "$secret_file"
+jq -e 'type == "object" and ((keys|sort) == ["MONGO_DB","MONGO_URL","REDIS_URL"]) and all(.[];type=="string" and (contains("\n")|not) and (contains("\r")|not))' "$secret_file" >/dev/null
+jq -r 'to_entries[] | "\(.key)=\(.value)"' "$secret_file" > /run/fieldboard.env
+docker run -d --restart unless-stopped --name fieldboard -p 8080:8080 --env-file /run/fieldboard.env -e 'PUBLIC_ORIGIN=${public_origin}' -e TRUST_PROXY_HOPS=2 '${app_image}'
