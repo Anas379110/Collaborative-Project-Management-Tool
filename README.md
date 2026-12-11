@@ -26,4 +26,11 @@ For a single hosted instance, explicitly set `REALTIME_TRANSPORT=single-instance
 
 Start a local isolated stack with `docker compose up --build` and open `http://localhost:8080`. Tests run with `npm test`, type checking with `npm run typecheck`, and the production client build with `npm run build`. The two-process integration harness is exercised in CI with isolated MongoDB and Redis services. For server configuration see the deployment section in [scope and acceptance](docs/SCOPE-AND-ACCEPTANCE.md). Do not place credentials in the repository.
 
-[AWS infrastructure configuration](infra/aws/) describes EC2 Auto Scaling, an HTTPS load balancer and CloudFront. It is validated as code, not deployed to AWS. The public hosting result will be documented only after a working deployment is verified.
+[AWS infrastructure configuration](infra/aws/) describes EC2 Auto Scaling, an HTTPS load balancer and CloudFront. It is validated as code, not deployed to AWS.
+
+## Hosted deployment
+
+- [Open Fieldboard](https://fieldboard-app.onrender.com/) · [Service health](https://fieldboard-app.onrender.com/health)
+- Render hosts the application as one Docker web service. It can sleep when idle, so the first request may take longer. The hosted service uses in-process Socket.IO; the Redis-backed multi-instance path belongs to Docker Compose and the checked-in AWS infrastructure, not the current Render deployment.
+- MongoDB Atlas M0 stores the hosted data. It matches the project's MongoDB stack and fits this service without a paid database. Atlas is a managed dependency; the application itself was not deployed with the AWS infrastructure in this repository.
+- [Verified Docker build](https://github.com/Anas379110/Collaborative-Project-Management-Tool/actions/runs/48761095571) · [Social preview](https://fieldboard-app.onrender.com/og.png)
